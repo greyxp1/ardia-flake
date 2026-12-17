@@ -85,20 +85,7 @@ jobs:
           set -euo pipefail
           # A channel without a build for this architecture counts as built.
           nix build --impure --no-link --no-update-lock-file --accept-flake-config --expr '
-            let
-              flake = builtins.getFlake (toString ./.);
-              packages = flake.packages.${builtins.currentSystem};
-              system = flake.inputs.nixpkgs.lib.nixosSystem {
-                system = builtins.currentSystem;
-                modules = [flake.nixosModules.ardia {
-                  programs.ardia.enable = true;
-                  programs.ardia.package = packages.${builtins.getEnv "CHANNEL"};
-                }];
-              };
-            in
-              if packages ? ${builtins.getEnv "CHANNEL"}
-              then system.config.programs.ardia.finalPackage
-              else []
+            (builtins.getFlake (toString ./.)).checks.${builtins.currentSystem}."${builtins.getEnv "CHANNEL"}-configured" or []
           '
           mkdir built && touch "built/$CHANNEL-${{ matrix.runner }}"
 

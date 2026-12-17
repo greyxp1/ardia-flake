@@ -25,10 +25,27 @@
         packages = lib.mapAttrs (_: ardia) (lib.filterAttrs (_: source: source.hashes ? ${arch}) channels);
         # Stable has no arm64 Linux build yet.
         default = packages.stable or packages.nightly;
-        app = {type = "app"; program = "${default}/bin/ardia";};
+        # Each option that changes the configured package, so its wrapper gets built.
+        configured = package:
+          (inputs.nixpkgs.lib.nixosSystem {
+            modules = [
+              inputs.self.nixosModules.ardia
+              {
+                nixpkgs.hostPlatform = system;
+                programs.ardia = {
+                  enable = true;
+                  inherit package;
+                  flags = ["--enable-features=HeliumMiddleClickAutoscroll"];
+                  config.theme = "check";
+                  themes.check = {};
+                  extensions.check.path = pkgs.emptyDirectory;
+                };
+              }
+            ];
+          }).config.programs.ardia.finalPackage;
       in {
         packages = packages // {inherit default;};
-        apps = {ardia = app; default = app;};
+        checks = packages // lib.mapAttrs' (channel: package: lib.nameValuePair "${channel}-configured" (configured package)) packages;
         devShells.default = pkgs.mkShell {packages = [default];};
       };
     };
