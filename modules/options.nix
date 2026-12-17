@@ -7,10 +7,16 @@
   cfg = config.programs.ardia;
   jsonFormat = pkgs.formats.json {};
   option = type: default: description: lib.mkOption {inherit type default description;};
-  installedExtensions = lib.filter (extension: extension.path == null) (lib.attrValues cfg.extensions);
-  extensionPolicies = lib.optionalAttrs (installedExtensions != []) {
-    ExtensionInstallForcelist = map (extension: extension.id) installedExtensions;
-  };
+  extensions = lib.attrValues cfg.extensions;
+  installedExtensions = lib.filter (extension: extension.path == null) extensions;
+  pinnedExtensions = lib.filter (extension: extension.pin) extensions;
+  extensionPolicies =
+    lib.optionalAttrs (installedExtensions != []) {
+      ExtensionInstallForcelist = map (extension: extension.id) installedExtensions;
+    }
+    // lib.optionalAttrs (pinnedExtensions != []) {
+      ExtensionSettings = lib.listToAttrs (map (extension: lib.nameValuePair (lib.head (lib.splitString ";" extension.id)) {toolbar_pin = "force_pinned";}) pinnedExtensions);
+    };
 in {
   options.programs.ardia = {
     enable = lib.mkEnableOption "Ardia browser";
@@ -34,11 +40,13 @@ in {
             "Extension ID, optionally followed by a semicolon and update URL.";
           path = option (lib.types.nullOr lib.types.path) null
             "Unpacked extension directory copied to writable user data and loaded at startup.";
+          pin = option lib.types.bool false
+            "Pin the extension to the address field.";
         };
       });
       apply = lib.mapAttrs (name: extension:
-        if extension.id == null && extension.path == null
-        then throw "Ardia extension ${name} needs an id for store installation or a path for unpacked installation"
+        if extension.id == null && (extension.pin || extension.path == null)
+        then throw "Ardia extension ${name} needs an id for store installation or pinning, or a path for unpacked installation"
         else extension);
       default = {};
       description = "Store and unpacked extensions.";

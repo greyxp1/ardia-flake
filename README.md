@@ -41,11 +41,14 @@ The package includes the `ardia` command, which runs CLI commands like `ardia ta
 
 ### Extensions
 
-Use `id` for store extensions or `path` for unpacked extensions.
+Use `id` for store extensions or `path` for unpacked extensions. Set `pin` to pin an extension to the address field, which needs its `id`.
 
 ```nix
 programs.ardia.extensions = {
-  darkReader.id = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
+  darkReader = {
+    id = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
+    pin = true;
+  };
   equicord.path = config.programs.nixcord.browser.finalPackage;
 };
 ```
