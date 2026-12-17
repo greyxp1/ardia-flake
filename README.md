@@ -35,6 +35,7 @@ The package includes the `ardia` command, which runs CLI commands like `ardia ta
 - `defaultBrowser`: register Ardia as the default browser.
 - `flags`: extra Chromium command-line flags passed to Ardia.
 - `config`: the contents of [`config.json`](https://ardia.dev/docs/config), with settings and the theme.
+- `themes`: [themes](https://ardia.dev/docs/config) by name, which `config.theme` selects.
 - `extensions`: store and unpacked extensions.
 - `extraPolicies`: Chromium policy values written to managed policy files. Ardia reads them from `/etc/chromium/policies/managed`, which other Chromium browsers share.
 

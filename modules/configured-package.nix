@@ -11,14 +11,32 @@
   unpackedExtensions = lib.filterAttrs (_: extension: extension.path != null) cfg.extensions;
   extensionDirectory = name: builtins.hashString "sha256" name;
   configFile = writeText "ardia-config.json" (builtins.toJSON cfg.config);
+  themeFile = name: lib.escapeShellArg "${name}.json";
+  managesConfig = cfg.config != {} || cfg.themes != {};
   prepareProfile = writeShellApplication {
     name = "ardia-prepare-profile";
     runtimeInputs = [coreutils];
     text = ''
-      ${lib.optionalString (cfg.config != {}) ''
+      ${lib.optionalString managesConfig ''
         config_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/ardia/config"
         mkdir -p "$config_dir"
-        ln -sfn ${configFile} "$config_dir/config.json"
+        ${lib.optionalString (cfg.config != {}) ''
+          ln -sfn ${configFile} "$config_dir/config.json"
+        ''}
+        ${lib.optionalString (cfg.themes != {}) ''
+          mkdir -p "$config_dir/themes"
+          ${lib.concatMapAttrsStringSep "\n" (name: theme: ''
+              ln -sfn ${writeText "ardia-theme-${name}.json" (builtins.toJSON theme)} "$config_dir/themes/"${themeFile name}
+            '')
+            cfg.themes}
+        ''}
+        # Only links into the store are removed, so themes made in Ardia or by hand stay.
+        for theme in "$config_dir"/themes/*.json; do
+          case "''${theme##*/}" in
+            ${lib.optionalString (cfg.themes != {}) "${lib.concatMapStringsSep "|" themeFile (lib.attrNames cfg.themes)}) ;;"}
+            *) if [[ "$(readlink "$theme")" == ${builtins.storeDir}/* ]]; then rm "$theme"; fi ;;
+          esac
+        done
       ''}
       ${lib.optionalString (unpackedExtensions != {}) ''
         extension_root="''${XDG_DATA_HOME:-$HOME/.local/share}/ardia/extensions"
@@ -50,7 +68,7 @@
       "--add-flags"
       (lib.escapeShellArgs cfg.flags)
     ]
-    ++ lib.optionals (cfg.config != {} || unpackedExtensions != {}) [
+    ++ lib.optionals (managesConfig || unpackedExtensions != {}) [
       "--run"
       (lib.getExe prepareProfile)
     ]
@@ -61,7 +79,7 @@
       ''"--load-extension=${lib.concatStringsSep "," extensionDirectories}"''
     ];
 in
-  if cfg.flags == [] && cfg.config == {} && unpackedExtensions == {}
+  if cfg.flags == [] && !managesConfig && unpackedExtensions == {}
   then cfg.package
   else
     symlinkJoin {

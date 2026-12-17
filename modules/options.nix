@@ -24,6 +24,8 @@ in {
       "Extra command-line flags passed to Ardia.";
     config = option jsonFormat.type {}
       "Contents of config.json in Ardia's config folder, linked there before each launch.";
+    themes = option (lib.types.attrsOf jsonFormat.type) {}
+      "Themes by name, linked into the themes folder in Ardia's config folder before each launch. Select one with config.theme.";
     extensions = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule {
         options = {
