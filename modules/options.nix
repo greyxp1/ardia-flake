@@ -18,7 +18,8 @@ in {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
       defaultText = lib.literalExpression "inputs.ardia.packages.\${pkgs.stdenv.hostPlatform.system}.default";
-      description = "Ardia package to use.";
+      example = lib.literalExpression "inputs.ardia.packages.\${pkgs.stdenv.hostPlatform.system}.nightly";
+      description = "Ardia package to use, either the stable or the nightly channel.";
     };
     flags = option (lib.types.listOf lib.types.str) []
       "Extra command-line flags passed to Ardia.";

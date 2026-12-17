@@ -2,10 +2,6 @@ name: Update
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: Ardia version to update to. Defaults to the latest nightly.
-        type: string
   schedule:
     - cron: "17 * * * *"
 
@@ -18,7 +14,7 @@ jobs:
   prepare:
     runs-on: ubuntu-24.04
     outputs:
-      update_needed: ${{ steps.update.outputs.changed }}
+      channels: ${{ steps.update.outputs.channels }}
     steps:
       - &checkout
         name: Checkout
@@ -32,61 +28,44 @@ jobs:
         with:
           determinate: false
 
-      - name: Update release and inputs
+      - name: Update
         id: update
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          current=$(jq -er .version release.json)
-          if [[ "$INPUT_VERSION" != "$current" ]]; then
-            if [[ -n "$INPUT_VERSION" ]]; then
-              release=$(gh api "repos/ardia-browser/ardia/releases/tags/v$INPUT_VERSION")
-            else
-              # Engine builds share the release list, so take the newest app release.
-              release=$(gh api "repos/ardia-browser/ardia/releases?per_page=100" | jq -ce '[.[] | select(.tag_name | startswith("v"))][0]')
-            fi
-            version=$(jq -er '.tag_name | ltrimstr("v")' <<< "$release")
-            if [[ "$version" != "$current" ]]; then
-              for arch in x64 arm64; do
-                name="Ardia-$version-linux-$arch.tar.xz"
-                asset=$(jq -ce --arg name "$name" '.assets[] | select(.name == $name)' <<< "$release")
-                digest=$(jq -r '.digest // ""' <<< "$asset")
-                if [[ "$digest" == sha256:* ]]; then
-                  hash=$(nix hash convert --hash-algo sha256 --to sri "${digest#sha256:}")
-                else
-                  url=$(jq -er .browser_download_url <<< "$asset")
-                  hash=$(nix store prefetch-file --json "$url" | jq -er .hash)
-                fi
-                jq -n --arg key "$arch" --arg value "$hash" '{$key, $value}'
-              done | jq -s --arg version "$version" '{$version, hashes: from_entries}' > release.json.tmp
-              mv release.json.tmp release.json
-            fi
-          fi
+          channels=()
+          for channel in stable nightly; do
+            ./update.sh "$channel"
+            git diff --quiet -- "sources/$channel.nix" || channels+=("$channel")
+          done
           nix flake update --accept-flake-config
-          if ! git diff --quiet -- release.json flake.lock; then
-            nix flake check --no-build --all-systems --no-update-lock-file --accept-flake-config
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          git diff --quiet && exit 0
+          nix flake check --no-build --all-systems --no-update-lock-file --accept-flake-config
+
+          # A nixpkgs update changes both channels.
+          git diff --quiet -- flake.lock || channels=(stable nightly)
+          echo "channels=$(jq -cn --args '$ARGS.positional' "${channels[@]}")" >> "$GITHUB_OUTPUT"
 
       - name: Upload candidate
-        if: steps.update.outputs.changed == 'true'
+        if: steps.update.outputs.channels
         uses: actions/upload-artifact@v7
         with:
-          name: ardia-update
+          name: update
           path: |
-            release.json
+            sources
             flake.lock
           if-no-files-found: error
           retention-days: 1
 
   build:
     needs: prepare
-    if: needs.prepare.outputs.update_needed == 'true'
+    if: needs.prepare.outputs.channels
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        channel: ${{ fromJSON(needs.prepare.outputs.channels) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - *checkout
@@ -95,27 +74,45 @@ jobs:
         name: Download candidate
         uses: actions/download-artifact@v8
         with:
-          name: ardia-update
+          name: update
 
       - *install-nix
 
       - name: Build configured Ardia
+        env:
+          CHANNEL: ${{ matrix.channel }}
         run: |
+          set -euo pipefail
+          # A channel without a build for this architecture counts as built.
           nix build --impure --no-link --no-update-lock-file --accept-flake-config --expr '
             let
               flake = builtins.getFlake (toString ./.);
+              packages = flake.packages.${builtins.currentSystem};
               system = flake.inputs.nixpkgs.lib.nixosSystem {
                 system = builtins.currentSystem;
                 modules = [flake.nixosModules.ardia {
                   programs.ardia.enable = true;
+                  programs.ardia.package = packages.${builtins.getEnv "CHANNEL"};
                 }];
               };
-            in system.config.programs.ardia.finalPackage
+            in
+              if packages ? ${builtins.getEnv "CHANNEL"}
+              then system.config.programs.ardia.finalPackage
+              else []
           '
+          mkdir built && touch "built/$CHANNEL-${{ matrix.runner }}"
 
+      - name: Record build
+        uses: actions/upload-artifact@v7
+        with:
+          name: built-${{ matrix.channel }}-${{ matrix.runner }}
+          path: built
+          retention-days: 1
+
+  # Commits successful channels independently, keeping lock updates atomic.
   commit:
     needs: [prepare, build]
-    if: needs.prepare.outputs.update_needed == 'true'
+    if: always() && needs.prepare.outputs.channels
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -124,14 +121,38 @@ jobs:
 
       - *download-candidate
 
-      - name: Commit update
+      - name: Download build records
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: built-*
+          path: built
+          merge-multiple: true
+
+      - name: Commit
         env:
           UPDATE_BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add release.json flake.lock
-          git commit -m "updated ardia and nix inputs"
+          built() {
+            for runner in ubuntu-24.04 ubuntu-24.04-arm; do
+              [ -f "built/$1-$runner" ] || return 1
+            done
+          }
+          # Keep a changed lock and its channel hashes together.
+          if ! git diff --quiet -- flake.lock && ! { built stable && built nightly; }; then
+            echo "::warning::nixpkgs update did not build on every runner"
+            exit 0
+          fi
+          for channel in stable nightly; do
+            git diff --quiet -- "sources/$channel.nix" && continue
+            built "$channel" || { echo "::warning::$channel failed to build"; continue; }
+            git commit -m "updated $channel to $(sed -n 's/^  version = "\(.*\)";/\1/p' "sources/$channel.nix")" -- "sources/$channel.nix"
+          done
+          if ! git diff --quiet -- flake.lock && built stable && built nightly; then
+            git commit -m "updated nix inputs" -- flake.lock
+          fi
+          git diff --quiet "origin/$UPDATE_BRANCH" HEAD && exit 0
           git push origin "HEAD:$UPDATE_BRANCH"

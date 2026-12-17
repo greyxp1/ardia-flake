@@ -1,11 +1,11 @@
 # ardia-flake
 
-A Nix flake for [Ardia](https://github.com/ardia-browser/ardia) nightly builds.
+A Nix flake for [Ardia](https://github.com/ardia-browser/ardia) stable and nightly builds.
 
 ## Quick start
 
 ```sh
-nix run github:greyxp1/ardia-flake
+nix run github:greyxp1/ardia-flake # or github:greyxp1/ardia-flake#nightly
 ```
 
 ## Installation
@@ -31,7 +31,7 @@ The package includes the `ardia` command, which runs CLI commands like `ardia ta
 ## Options
 
 - `enable`: install Ardia.
-- `package`: Ardia package to configure.
+- `package`: Ardia package to configure, `inputs.ardia.packages.${pkgs.stdenv.hostPlatform.system}.stable` (the default) or `.nightly`. Stable has no arm64 build yet, so arm64 defaults to nightly.
 - `defaultBrowser`: register Ardia as the default browser.
 - `flags`: extra Chromium command-line flags passed to Ardia.
 - `config`: the contents of [`config.json`](https://ardia.dev/docs/config), with settings and the theme.
