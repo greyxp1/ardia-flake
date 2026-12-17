@@ -9,7 +9,6 @@
   bash,
   coreutils,
   gnugrep,
-  util-linux,
   xdg-utils,
   alsa-lib,
   at-spi2-core,
@@ -18,11 +17,11 @@
   dbus,
   expat,
   fontconfig,
-  freetype,
   gdk-pixbuf,
   glib,
+  gsettings-desktop-schemas,
   gtk3,
-  libdrm,
+  gtk4,
   libgbm,
   libGL,
   libkrb5,
@@ -36,20 +35,15 @@
   libxdamage,
   libxext,
   libxfixes,
-  libxi,
   libxkbcommon,
   libxrandr,
-  libxrender,
-  libxscrnsaver,
-  libxshmfence,
-  libxtst,
   nspr,
   nss,
   pango,
   pciutils,
   pipewire,
   speechd-minimal,
-  systemd,
+  systemdLibs,
   vulkan-loader,
   wayland,
   version,
@@ -65,11 +59,10 @@
     dbus
     expat
     fontconfig
-    freetype
     gdk-pixbuf
     glib
     gtk3
-    libdrm
+    gtk4
     libgbm
     libGL
     libkrb5
@@ -83,13 +76,8 @@
     libxdamage
     libxext
     libxfixes
-    libxi
     libxkbcommon
     libxrandr
-    libxrender
-    libxscrnsaver
-    libxshmfence
-    libxtst
     nspr
     nss
     pango
@@ -97,7 +85,7 @@
     pipewire
     speechd-minimal
     stdenv.cc.cc
-    systemd
+    systemdLibs
     vulkan-loader
     wayland
   ];
@@ -107,7 +95,8 @@ in
     inherit version src;
     sourceRoot = "ardia";
     nativeBuildInputs = [autoPatchelfHook makeShellWrapper wrapGAppsHook3];
-    buildInputs = [bash] ++ libraries;
+    # gsettings-desktop-schemas gives GTK the desktop's interface settings.
+    buildInputs = [bash gsettings-desktop-schemas] ++ libraries;
     dontBuild = true;
     # Stripping drops the program appended to the CLI's Bun executable.
     dontStrip = true;
@@ -116,15 +105,6 @@ in
     # dlopen searches the caller's runpath, so every ELF file gets the libraries and the system GPU drivers.
     # LD_LIBRARY_PATH would leak into child programs and hide the bundled libwayland-client the app shares with Chromium.
     appendRunpaths = [(lib.makeLibraryPath libraries) "${addDriverRunpath.driverLink}/lib"];
-
-    autoPatchelfIgnoreMissingDeps = [
-      "libQt5Core.so.5"
-      "libQt5Gui.so.5"
-      "libQt5Widgets.so.5"
-      "libQt6Core.so.6"
-      "libQt6Gui.so.6"
-      "libQt6Widgets.so.6"
-    ];
 
     installPhase = ''
       runHook preInstall
@@ -139,11 +119,14 @@ in
       # The store can't hold the setuid sandbox helper, so Chromium uses user namespaces.
       rm $runtime/chrome-sandbox
 
+      # Without Qt, Chromium falls back to GTK as it does when the Qt shims fail to load.
+      rm $runtime/libqt5_shim.so $runtime/libqt6_shim.so
+
       # "managed" turns off Ardia's own updater.
       rm $runtime/ardia-update-verify $runtime/linux-update.pem
-      cat > $runtime/ardia-update <<EOF
+      cat > $runtime/ardia-update <<'EOF'
       #!${runtimeShell}
-      [ "\''${1:-}" = kind ] && echo managed || { echo "failed kind"; exit 1; }
+      [ $# = 1 ] && [ "$1" = kind ] && echo managed
       EOF
       sed -i '/<action id="dev.ardia.linux.update">/,/<\/action>/d' $out/share/polkit-1/actions/dev.ardia.linux.policy
 
@@ -163,7 +146,7 @@ in
     preFixup = ''
       makeShellWrapper $out/lib/ardia/ardia-launch $out/bin/ardia \
         "''${gappsWrapperArgs[@]}" \
-        --suffix PATH : ${lib.makeBinPath [coreutils gnugrep util-linux xdg-utils]}
+        --suffix PATH : ${lib.makeBinPath [coreutils gnugrep xdg-utils]}
     '';
 
     # The CLI writes its agent skill, which it otherwise installs into each agent's home folder.
@@ -179,6 +162,9 @@ in
     doInstallCheck = true;
     installCheckPhase = ''
       export HOME=$TMPDIR
+      $out/lib/ardia/ardia-update install $TMPDIR && exit 1
+      [ "$(cat $out/lib/ardia/VERSION)" = ${version} ]
+      $out/lib/ardia/ardia --version
       $out/bin/ardia browse --help > /dev/null
       [ "$($out/lib/ardia/ardia-update kind)" = managed ]
     '';
