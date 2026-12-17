@@ -1,0 +1,137 @@
+name: Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Ardia version to update to. Defaults to the latest nightly.
+        type: string
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+
+concurrency: update
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      update_needed: ${{ steps.update.outputs.changed }}
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+
+      - &install-nix
+        name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: false
+
+      - name: Update release and inputs
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          current=$(jq -er .version release.json)
+          if [[ "$INPUT_VERSION" != "$current" ]]; then
+            if [[ -n "$INPUT_VERSION" ]]; then
+              release=$(gh api "repos/ardia-browser/ardia/releases/tags/v$INPUT_VERSION")
+            else
+              # Engine builds share the release list, so take the newest app release.
+              release=$(gh api "repos/ardia-browser/ardia/releases?per_page=100" | jq -ce '[.[] | select(.tag_name | startswith("v"))][0]')
+            fi
+            version=$(jq -er '.tag_name | ltrimstr("v")' <<< "$release")
+            if [[ "$version" != "$current" ]]; then
+              for arch in x64 arm64; do
+                name="Ardia-$version-linux-$arch.tar.xz"
+                asset=$(jq -ce --arg name "$name" '.assets[] | select(.name == $name)' <<< "$release")
+                digest=$(jq -r '.digest // ""' <<< "$asset")
+                if [[ "$digest" == sha256:* ]]; then
+                  hash=$(nix hash convert --hash-algo sha256 --to sri "${digest#sha256:}")
+                else
+                  url=$(jq -er .browser_download_url <<< "$asset")
+                  hash=$(nix store prefetch-file --json "$url" | jq -er .hash)
+                fi
+                jq -n --arg key "$arch" --arg value "$hash" '{$key, $value}'
+              done | jq -s --arg version "$version" '{$version, hashes: from_entries}' > release.json.tmp
+              mv release.json.tmp release.json
+            fi
+          fi
+          nix flake update --accept-flake-config
+          if ! git diff --quiet -- release.json flake.lock; then
+            nix flake check --no-build --all-systems --no-update-lock-file --accept-flake-config
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload candidate
+        if: steps.update.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ardia-update
+          path: |
+            release.json
+            flake.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.update_needed == 'true'
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *checkout
+
+      - &download-candidate
+        name: Download candidate
+        uses: actions/download-artifact@v8
+        with:
+          name: ardia-update
+
+      - *install-nix
+
+      - name: Build configured Ardia
+        run: |
+          nix build --impure --no-link --no-update-lock-file --accept-flake-config --expr '
+            let
+              flake = builtins.getFlake (toString ./.);
+              system = flake.inputs.nixpkgs.lib.nixosSystem {
+                system = builtins.currentSystem;
+                modules = [flake.nixosModules.ardia {
+                  programs.ardia.enable = true;
+                }];
+              };
+            in system.config.programs.ardia.finalPackage
+          '
+
+  commit:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.update_needed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+
+      - *download-candidate
+
+      - name: Commit update
+        env:
+          UPDATE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release.json flake.lock
+          git commit -m "updated ardia and nix inputs"
+          git push origin "HEAD:$UPDATE_BRANCH"

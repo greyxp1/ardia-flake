@@ -1,0 +1,81 @@
+{
+  cfg,
+  lib,
+  symlinkJoin,
+  makeShellWrapper,
+  writeText,
+  writeShellApplication,
+  coreutils,
+  util-linuxMinimal,
+}: let
+  unpackedExtensions = lib.filterAttrs (_: extension: extension.path != null) cfg.extensions;
+  extensionDirectory = name: builtins.hashString "sha256" name;
+  configFile = writeText "ardia-config.json" (builtins.toJSON cfg.config);
+  prepareProfile = writeShellApplication {
+    name = "ardia-prepare-profile";
+    runtimeInputs = [coreutils];
+    text = ''
+      ${lib.optionalString (cfg.config != {}) ''
+        config_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/ardia/config"
+        mkdir -p "$config_dir"
+        ln -sfn ${configFile} "$config_dir/config.json"
+      ''}
+      ${lib.optionalString (unpackedExtensions != {}) ''
+        extension_root="''${XDG_DATA_HOME:-$HOME/.local/share}/ardia/extensions"
+        mkdir -p "$extension_root"
+        exec 8<"$extension_root"
+        ${lib.getExe' util-linuxMinimal "flock"} 8
+        ${lib.concatMapAttrsStringSep "\n" (name: extension: let
+            path = "${extension.path}";
+          in ''
+            extension_dir="$extension_root/${extensionDirectory name}"
+            if [ "$(cat "$extension_dir/.nix-source" 2>/dev/null)" != ${lib.escapeShellArg path} ]; then
+              temporary=$(mktemp -d "$extension_root/.extension.XXXXXX")
+              trap 'rm -rf "$temporary"' EXIT
+              cp -r ${lib.escapeShellArg "${path}/."} "$temporary/"
+              chmod -R u+w "$temporary"
+              printf '%s' ${lib.escapeShellArg path} > "$temporary/.nix-source"
+              rm -rf "$extension_dir"
+              mv -T "$temporary" "$extension_dir"
+            fi
+          '')
+          unpackedExtensions}
+      ''}
+    '';
+  };
+  extensionDirectories = map (name: "$extension_root/${extensionDirectory name}") (lib.attrNames unpackedExtensions);
+  # Wrapping the browser binary rather than bin/ardia keeps commands like `ardia tabs` going to the CLI without the flags.
+  wrapperArgs =
+    [
+      "--add-flags"
+      (lib.escapeShellArgs cfg.flags)
+    ]
+    ++ lib.optionals (cfg.config != {} || unpackedExtensions != {}) [
+      "--run"
+      (lib.getExe prepareProfile)
+    ]
+    ++ lib.optionals (unpackedExtensions != {}) [
+      "--run"
+      ''extension_root="''${XDG_DATA_HOME:-$HOME/.local/share}/ardia/extensions"''
+      "--add-flags"
+      ''"--load-extension=${lib.concatStringsSep "," extensionDirectories}"''
+    ];
+in
+  if cfg.flags == [] && cfg.config == {} && unpackedExtensions == {}
+  then cfg.package
+  else
+    symlinkJoin {
+      name = "${cfg.package.name}-configured";
+      paths = [cfg.package];
+      nativeBuildInputs = [makeShellWrapper];
+      # The launcher finds the browser beside its own resolved path, so it and bin/ardia become copies pointing here.
+      postBuild = ''
+        base=${cfg.package}
+        rm $out/bin/ardia $out/lib/ardia/ardia-launch $out/lib/ardia/ardia
+        cp $base/lib/ardia/ardia-launch $out/lib/ardia/ardia-launch
+        substitute $base/bin/ardia $out/bin/ardia --replace-fail $base/lib/ardia/ardia-launch $out/lib/ardia/ardia-launch
+        chmod +x $out/bin/ardia
+        makeShellWrapper $base/lib/ardia/ardia $out/lib/ardia/ardia ${lib.escapeShellArgs wrapperArgs}
+      '';
+      meta = cfg.package.meta;
+    }
