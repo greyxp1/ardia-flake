@@ -150,9 +150,14 @@ in
     '';
 
     # The CLI writes its agent skill, which it otherwise installs into each agent's home folder.
+    # Only $out/lib/ardia needs the GUI appendRunpaths; stuffing them into the CLI's Bun executable
+    # shifts its appended payload on aarch64-linux and causes a segfault.
     dontAutoPatchelf = true;
     postFixup = ''
-      autoPatchelf $out
+      autoPatchelf $out/lib/ardia
+      patchelf --set-interpreter "$(cat $NIX_CC/nix-support/dynamic-linker)" \
+        $out/lib/ardia-cli/${version}/bin/ardia \
+        $out/lib/ardia-cli/${version}/bin/ardia-core
       HOME=$TMPDIR $out/bin/ardia-cli skills install --no-cua
       mkdir -p $out/share/ardia/skills
       cp -r $TMPDIR/.agents/skills/ardia $out/share/ardia/skills/
