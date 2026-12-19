@@ -138,7 +138,7 @@ in
       ln -s ${version} $cli/current
       rm -r $runtime/cli
       ln -s ../lib/ardia-cli/current/bin/ardia $out/bin/ardia-cli
-      substituteInPlace $runtime/ardia-launch --replace-fail '$data_home/ardia/cli}' "$cli}"
+      substituteInPlace $runtime/ardia-launch --replace-fail '$data_home/ardia/cli' "$cli"
       runHook postInstall
     '';
 
