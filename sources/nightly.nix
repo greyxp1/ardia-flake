@@ -1,7 +1,7 @@
 {
-  version = "0.2.53-nightly.1";
+  version = "0.2.53-nightly.2";
   hashes = {
-    x64 = "sha256-wV4mIxEBK/2CA2cYDM2ylMmRqLBYdXJMgJqYGFgRkWA=";
-    arm64 = "sha256-GCNT/PtsKXk3l5H/lnZwcSL4Qsn7rIPXVbqHlCyS/eY=";
+    x64 = "sha256-dcKBlg1j30CeqT8PWIeDFBD1rR+nAsctM8fTTtvex6U=";
+    arm64 = "sha256-/CMCE85Uv3ZX9eE+d6ZxeHS4iUN4GHpZOQQnclKGsnA=";
   };
 }
