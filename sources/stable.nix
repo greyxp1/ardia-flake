@@ -1,7 +1,7 @@
 {
-  version = "0.2.52";
+  version = "0.2.53";
   hashes = {
-    x64 = "sha256-4M1yNt8sD7l8dYoaj7iMvvC+ZBjNgBy5sTSSNGqbRBQ=";
-    arm64 = "sha256-6DyICStjMoZjZEAYzcujmVFY+RneQdmQg5TF/OuV/xM=";
+    x64 = "sha256-1944bdIwe3tQ7J9yBwx21yuGcF1dnwBlFDqJ8e+y69k=";
+    arm64 = "sha256-sDvj4FhHfuibNDxANqrdJPm7JT4p8NY6ojEToAZpxzE=";
   };
 }
