@@ -3,14 +3,15 @@
   lib,
   symlinkJoin,
   makeShellWrapper,
-  writeText,
+  writeTextDir,
   writeShellApplication,
   coreutils,
   util-linuxMinimal,
 }: let
   unpackedExtensions = lib.filterAttrs (_: extension: extension.path != null) cfg.extensions;
   extensionDirectory = name: builtins.hashString "sha256" name;
-  configFile = writeText "ardia-config.json" (builtins.toJSON cfg.config);
+  # Ardia watches the folder a linked file is in and everything below it, which would be the whole store for a bare file.
+  linkedFile = name: value: "${writeTextDir name (builtins.toJSON value)}/${name}";
   themeFile = name: lib.escapeShellArg "${name}.json";
   managesConfig = cfg.config != {} || cfg.themes != {};
   prepareProfile = writeShellApplication {
@@ -21,12 +22,12 @@
         config_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/ardia/config"
         mkdir -p "$config_dir"
         ${lib.optionalString (cfg.config != {}) ''
-          ln -sfn ${configFile} "$config_dir/config.json"
+          ln -sfn ${linkedFile "config.json" cfg.config} "$config_dir/config.json"
         ''}
         ${lib.optionalString (cfg.themes != {}) ''
           mkdir -p "$config_dir/themes"
           ${lib.concatMapAttrsStringSep "\n" (name: theme: ''
-              ln -sfn ${writeText "ardia-theme-${name}.json" (builtins.toJSON theme)} "$config_dir/themes/"${themeFile name}
+              ln -sfn ${linkedFile "theme.json" theme} "$config_dir/themes/"${themeFile name}
             '')
             cfg.themes}
         ''}
